@@ -171,5 +171,11 @@
         <item name="android:textColor">@color/text_foreground</item>
     </style>
 
+    <style name="surfaceType_surface">
+        <item name="surface_type">surface_view</item>
+    </style>
+    <style name="surfaceType_texture">
+        <item name="surface_type">texture_view</item>
+    </style>
 
 </resources>

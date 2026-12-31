@@ -3,6 +3,7 @@ package com.github.tvbox.osc.base;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetManager;
+import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
 import android.graphics.BitmapFactory;
@@ -186,9 +187,19 @@ public abstract class BaseActivity extends AppCompatActivity implements CustomAd
     @Override
     public Resources getResources() {
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            AutoSizeCompat.autoConvertDensityOfCustomAdapt(super.getResources(), this);
+            Resources resources = super.getResources();
+            App.syncAutoSizeScreenSize(resources.getDisplayMetrics());
+            AutoSizeCompat.autoConvertDensityOfCustomAdapt(resources, this);
+            return resources;
         }
         return super.getResources();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // 冷启动时系统可能先以竖屏尺寸创建页面再旋转，需要重新同步屏幕尺寸与缩放比例
+        getResources();
     }
 
     public boolean hasPermission(String permission) {

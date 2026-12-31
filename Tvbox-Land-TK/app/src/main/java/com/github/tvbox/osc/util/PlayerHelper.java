@@ -12,8 +12,6 @@ import com.orhanobut.hawk.Hawk;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import tv.danmaku.ijk.media.player.IjkMediaPlayer;
-import xyz.doikki.videoplayer.aliplayer.AliyunMediaPlayerFactory;
 import xyz.doikki.videoplayer.player.AndroidMediaPlayerFactory;
 import xyz.doikki.videoplayer.player.PlayerFactory;
 import xyz.doikki.videoplayer.player.VideoView;
@@ -41,6 +39,7 @@ public class PlayerHelper {
             e.printStackTrace();
         }
         if (forcePlayerType >= 0) playerType = forcePlayerType;
+        playerType = normalizePlayerType(playerType);
         IJKCode codec = ApiConfig.get().getIJKCodec(ijkCode);
         PlayerFactory playerFactory;
         if (playerType == 1) {
@@ -57,8 +56,6 @@ public class PlayerHelper {
                     return new EXOmPlayer(context);
                 }
             };
-        } else if (playerType == 3) {
-            playerFactory = AliyunMediaPlayerFactory.create();
         } else {
             playerFactory = AndroidMediaPlayerFactory.create();
         }
@@ -83,7 +80,7 @@ public class PlayerHelper {
     }
 
     public static void updateCfg(VideoView videoView) {
-        int playType = Hawk.get(HawkConfig.PLAY_TYPE, 0);
+        int playType = normalizePlayerType(Hawk.get(HawkConfig.PLAY_TYPE, 0));
         PlayerFactory playerFactory;
         if (playType == 1) {
             playerFactory = new PlayerFactory<IjkmPlayer>() {
@@ -100,8 +97,6 @@ public class PlayerHelper {
                     return new EXOmPlayer(context);
                 }
             };
-        } else if (playType == 3) {
-            playerFactory = AliyunMediaPlayerFactory.create();
         } else {
             playerFactory = AndroidMediaPlayerFactory.create();
         }
@@ -121,16 +116,23 @@ public class PlayerHelper {
     }
 
     public static void init() {
-        IjkMediaPlayer.loadLibrariesOnce(null);
+        if ((int) Hawk.get(HawkConfig.PLAY_TYPE, 1) == 3) {
+            Hawk.put(HawkConfig.PLAY_TYPE, 1);
+        }
+        // FSPlayer 原生库延迟到首次创建播放器时加载，避免应用启动阶段加载大体积原生库
+    }
+
+    public static int normalizePlayerType(int playerType) {
+        // 阿里播放器已移除，历史配置中的类型 3 回退到默认的 FSPlayer
+        return playerType == 3 ? 1 : playerType;
     }
 
     public static String getPlayerName(int playType) {
+        playType = normalizePlayerType(playType);
         if (playType == 1) {
-            return "IJK";
+            return "FSPlayer";
         } else if (playType == 2) {
             return "Exo";
-        } else if (playType == 3) {
-            return "阿里";
         } else if (playType == 10) {
             return "MX";
         } else if (playType == 11) {

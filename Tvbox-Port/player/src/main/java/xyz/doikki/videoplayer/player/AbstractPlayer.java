@@ -151,6 +151,21 @@ public abstract class AbstractPlayer {
     public abstract long getTcpSpeed();
 
     /**
+     * 是否将首次恢复播放的 seek 延迟到首帧渲染之后执行。
+     * 部分播放内核在 prepared 回调中立即 seek 会导致渲染管线卡住（黑屏但持续缓冲下载）。
+     */
+    public boolean shouldDeferResumeSeekUntilRendered() {
+        return false;
+    }
+
+    /**
+     * 当前内容是否为 HDR。FSPlayer 等内核据此触发上层切换到系统 HDR 管线的播放器。
+     */
+    public boolean isHdrContent() {
+        return false;
+    }
+
+    /**
      * 绑定VideoView
      */
     public void setPlayerEventListener(PlayerEventListener playerEventListener) {
@@ -168,6 +183,12 @@ public abstract class AbstractPlayer {
         void onPrepared();
 
         void onVideoSizeChanged(int width, int height);
+
+        /**
+         * 调整进度完成回调
+         */
+        default void onSeekComplete() {
+        }
 
     }
 

@@ -696,12 +696,11 @@ public class VodController extends BaseController {
             public void onClick(View view) {
                 FastClickCheckUtil.check(view);
                 try {
-                    int defaultPos = mPlayerConfig.getInt("pl");
+                    int defaultPos = PlayerHelper.normalizePlayerType(mPlayerConfig.getInt("pl"));
                     ArrayList<Integer> players = new ArrayList<>();
                     players.add(0);  // System
                     players.add(1);  // IJK
                     players.add(2);  // Exo
-                    players.add(3);  // Ali
                     if (mxPlayerExist) {
                         players.add(10);
                     }

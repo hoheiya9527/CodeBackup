@@ -18,6 +18,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -76,6 +77,23 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
     protected AssetFileDescriptor mAssetFileDescriptor;//assets文件
 
     protected long mCurrentPosition;//当前正在播放视频的位置
+    protected long mPendingResumePosition;//延迟到首帧渲染后执行的恢复进度
+    private boolean mWaitingForResumeSeek;
+    private boolean mResumeSeekDisabled;
+    // 远程大文件（未索引 MKV 等）首次 seek 需读取文件尾索引再定位关键帧，耗时可达数秒
+    private static final long RESUME_SEEK_TIMEOUT_MS = 15000L;
+    private final Runnable mPendingResumeSeekRunnable = new Runnable() {
+        @Override
+        public void run() {
+            performPendingResumeSeek();
+        }
+    };
+    private final Runnable mResumeSeekTimeoutRunnable = new Runnable() {
+        @Override
+        public void run() {
+            handleResumeSeekTimeout();
+        }
+    };
 
     //播放器的各种状态
     public static final int STATE_ERROR = -1;
@@ -207,8 +225,10 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
             mAudioFocusHelper = new AudioFocusHelper(this);
         }
         //读取播放进度
-        if (mProgressManager != null) {
+        if (mProgressManager != null && !mResumeSeekDisabled) {
             mCurrentPosition = mProgressManager.getSavedProgress(mProgressKey == null ? mUrl : mProgressKey);
+        } else {
+            mCurrentPosition = 0;
         }
         initPlayer();
         addDisplay();
@@ -364,6 +384,7 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
      */
     public void release() {
         if (!isInIdleState()) {
+            clearPendingResumeSeek();
             //释放播放器
             if (mMediaPlayer != null) {
                 mMediaPlayer.release();
@@ -535,7 +556,14 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
             mAudioFocusHelper.requestFocus();
         }
         if (mCurrentPosition > 0) {
-            seekTo(mCurrentPosition);
+            if (mMediaPlayer != null && mMediaPlayer.shouldDeferResumeSeekUntilRendered()) {
+                mPendingResumePosition = mCurrentPosition;
+                removeCallbacks(mPendingResumeSeekRunnable);
+                // 兜底：部分流不会回调渲染开始事件，超时后再执行恢复进度 seek
+                postDelayed(mPendingResumeSeekRunnable, 1500);
+            } else {
+                seekTo(mCurrentPosition);
+            }
         }
     }
 
@@ -554,10 +582,20 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
             case AbstractPlayer.MEDIA_INFO_RENDERING_START: // 视频/音频开始渲染
                 setPlayState(STATE_PLAYING);
                 mPlayerContainer.setKeepScreenOn(true);
+                performPendingResumeSeek();
+                notifyHdrContentIfDetected();
                 break;
             case AbstractPlayer.MEDIA_INFO_VIDEO_ROTATION_CHANGED:
                 if (mRenderView != null) mRenderView.setVideoRotation(extra);
                 break;
+        }
+    }
+
+    @Override
+    public void onSeekComplete() {
+        if (mWaitingForResumeSeek) {
+            mWaitingForResumeSeek = false;
+            removeCallbacks(mResumeSeekTimeoutRunnable);
         }
     }
 
@@ -566,6 +604,7 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
      */
     @Override
     public void onError() {
+        clearPendingResumeSeek();
         mPlayerContainer.setKeepScreenOn(false);
         setPlayState(STATE_ERROR);
     }
@@ -575,6 +614,7 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
      */
     @Override
     public void onCompletion() {
+        clearPendingResumeSeek();
         mPlayerContainer.setKeepScreenOn(false);
         mCurrentPosition = 0;
         if (mProgressManager != null) {
@@ -582,6 +622,46 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
             mProgressManager.saveProgress(mProgressKey == null ? mUrl : mProgressKey, 0);
         }
         setPlayState(STATE_PLAYBACK_COMPLETED);
+    }
+
+    private void performPendingResumeSeek() {
+        removeCallbacks(mPendingResumeSeekRunnable);
+        long targetPosition = mPendingResumePosition;
+        mPendingResumePosition = 0;
+        if (targetPosition > 0) {
+            mWaitingForResumeSeek = true;
+            removeCallbacks(mResumeSeekTimeoutRunnable);
+            postDelayed(mResumeSeekTimeoutRunnable, RESUME_SEEK_TIMEOUT_MS);
+            seekTo(targetPosition);
+        }
+    }
+
+    private void clearPendingResumeSeek() {
+        removeCallbacks(mPendingResumeSeekRunnable);
+        removeCallbacks(mResumeSeekTimeoutRunnable);
+        mPendingResumePosition = 0;
+        mWaitingForResumeSeek = false;
+    }
+
+    private void handleResumeSeekTimeout() {
+        if (!mWaitingForResumeSeek) {
+            return;
+        }
+        mWaitingForResumeSeek = false;
+        if (mMediaPlayer == null || isInIdleState()) {
+            return;
+        }
+        // 无索引的 MKV 等流在 seek 时会从最近关键帧顺序扫描到目标位置，耗时和流量巨大且一直黑屏；
+        // 超时后放弃恢复进度，清理旧进度并从头开始播放。
+        L.d("resume seek timeout, restart from beginning");
+        if (mProgressManager != null) {
+            mProgressManager.saveProgress(mProgressKey == null ? mUrl : mProgressKey, 0);
+        }
+        mResumeSeekDisabled = true;
+        mCurrentPosition = 0;
+        release();
+        start();
+        Toast.makeText(getContext(), "恢复进度定位超时，已从头播放", Toast.LENGTH_LONG).show();
     }
 
     /**
@@ -641,6 +721,8 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
         mAssetFileDescriptor = null;
         mUrl = url;
         mHeaders = headers;
+        mResumeSeekDisabled = false;
+        mHdrContentNotified = false;
     }
 
     /**
@@ -649,6 +731,34 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
     public void setAssetFileDescriptor(AssetFileDescriptor fd) {
         mUrl = null;
         this.mAssetFileDescriptor = fd;
+        mResumeSeekDisabled = false;
+        mHdrContentNotified = false;
+    }
+
+    /**
+     * HDR 内容监听：FSPlayer 渲染管线对 HDR 处理存在缺陷，检测到 HDR 后
+     * 由上层切换到系统 HDR 管线的播放内核（Exo）。
+     */
+    public interface OnHdrContentListener {
+        void onHdrContentDetected();
+    }
+
+    @Nullable
+    private OnHdrContentListener mOnHdrContentListener;
+    private boolean mHdrContentNotified;
+
+    public void setOnHdrContentListener(@Nullable OnHdrContentListener listener) {
+        mOnHdrContentListener = listener;
+    }
+
+    private void notifyHdrContentIfDetected() {
+        if (mHdrContentNotified || mMediaPlayer == null || !mMediaPlayer.isHdrContent()) {
+            return;
+        }
+        mHdrContentNotified = true;
+        if (mOnHdrContentListener != null) {
+            mOnHdrContentListener.onHdrContentDetected();
+        }
     }
 
     public void setProgressKey(String key) {

@@ -42,6 +42,8 @@ import androidx.media3.common.text.Cue;
 import androidx.recyclerview.widget.DiffUtil;
 
 import com.github.catvod.crawler.Spider;
+import com.debugly.fsplayer.player.FSTimedText;
+import com.debugly.fsplayer.player.IMediaPlayer;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.App;
@@ -112,8 +114,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import me.jessyan.autosize.AutoSize;
-import tv.danmaku.ijk.media.player.IMediaPlayer;
-import tv.danmaku.ijk.media.player.IjkTimedText;
 import xyz.doikki.videoplayer.player.AbstractPlayer;
 import xyz.doikki.videoplayer.player.ProgressManager;
 
@@ -127,6 +127,7 @@ public class PlayFragment extends BaseLazyFragment {
     private Handler mHandler;
 
     private String videoURL;
+    private HashMap<String, String> mCurrentHeaders;
     private long videoDuration = -1;
     private List<String> videoSegmentationURL = new ArrayList<>();
 
@@ -173,6 +174,7 @@ public class PlayFragment extends BaseLazyFragment {
             }
         });
         mVideoView = findViewById(R.id.mVideoView);
+        mVideoView.setOnHdrContentListener(this::switchToExoForHdr);
         mPlayLoadTip = findViewById(R.id.play_load_tip);
         mPlayLoading = findViewById(R.id.play_loading);
         mPlayLoadErr = findViewById(R.id.play_load_error);
@@ -718,6 +720,7 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
     void startPlayUrl(String url, HashMap<String, String> headers) {
+        mCurrentHeaders = headers;
         if (!isAdded()) return;
         final String finalUrl = url;
         requireActivity().runOnUiThread(new Runnable() {
@@ -785,6 +788,35 @@ public class PlayFragment extends BaseLazyFragment {
         });
     }
 
+    /**
+     * FSPlayer 的 Vulkan 渲染管线对 HDR 内容处理有缺陷（HDR10 交换链与 SDR 色调映射混用，
+     * 画面严重偏暗）。检测到 HDR 内容后切换到 Exo，由系统 HDR 管线处理，画面更准确；
+     * 切换前 release 会保存当前进度，重播后自动恢复。
+     */
+    private void switchToExoForHdr() {
+        if (mVideoView == null || mVodPlayerCfg == null || videoURL == null) return;
+        try {
+            if (mVodPlayerCfg.optInt("pl", 1) == 2) return;
+            mVodPlayerCfg.put("pl", 2);
+            // TextureView 走 GPU 合成，对 HDR 亮度映射不正确（画面发黑）；
+            // SurfaceView 由 SurfaceFlinger 直出 HDR，显示最准确
+            mVodPlayerCfg.put("pr", 1);
+            mVodInfo.playerCfg = mVodPlayerCfg.toString();
+            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg);
+            mVideoView.getCurrentPosition();
+            if (mCurrentHeaders != null) {
+                mVideoView.setUrl(videoURL, mCurrentHeaders);
+            } else {
+                mVideoView.setUrl(videoURL);
+            }
+            mVideoView.release();
+            mVideoView.start();
+            Toast.makeText(getContext(), "检测到 HDR 内容，已切换 Exo 播放", Toast.LENGTH_LONG).show();
+        } catch (Throwable th) {
+            th.printStackTrace();
+        }
+    }
+
     private void initSubtitleView() {
         AbstractPlayer mediaPlayer = mVideoView.getMediaPlayer();
         TrackInfo trackInfo = null;
@@ -795,8 +827,8 @@ public class PlayFragment extends BaseLazyFragment {
             }
             ((IjkmPlayer) (mVideoView.getMediaPlayer())).setOnTimedTextListener(new IMediaPlayer.OnTimedTextListener() {
                 @Override
-                public void onTimedText(IMediaPlayer mp, IjkTimedText text) {
-                    if (mController.mSubtitleView.isInternal) {
+                public void onTimedText(IMediaPlayer mp, FSTimedText text) {
+                    if (mController.mSubtitleView.isInternal && text != null) {
                         Subtitle subtitle = new Subtitle();
                         subtitle.content = text.getText();
                         mController.mSubtitleView.onSubtitleChanged(subtitle);

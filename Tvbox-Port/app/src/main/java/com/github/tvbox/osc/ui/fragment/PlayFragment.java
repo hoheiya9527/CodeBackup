@@ -76,8 +76,10 @@ import com.github.tvbox.osc.util.VideoParseRuler;
 import com.github.tvbox.osc.util.thunder.Jianpian;
 import com.github.tvbox.osc.util.thunder.Thunder;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
-import com.google.android.exoplayer2.Player;
-import com.google.android.exoplayer2.text.Cue;
+import androidx.media3.common.Player;
+import androidx.media3.common.text.Cue;
+import com.debugly.fsplayer.player.FSTimedText;
+import com.debugly.fsplayer.player.IMediaPlayer;
 import com.gyf.immersionbar.BarHide;
 import com.gyf.immersionbar.ImmersionBar;
 import com.lxj.xpopup.XPopup;
@@ -111,8 +113,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import me.jessyan.autosize.AutoSize;
-import tv.danmaku.ijk.media.player.IMediaPlayer;
-import tv.danmaku.ijk.media.player.IjkTimedText;
 import xyz.doikki.videoplayer.player.AbstractPlayer;
 import xyz.doikki.videoplayer.player.ProgressManager;
 
@@ -130,6 +130,7 @@ public class PlayFragment extends BaseLazyFragment {
      * 记录当前播放url
      */
     private String mCurrentUrl;
+    private HashMap<String, String> mCurrentHeaders;
     private boolean mFullWindows;
     /**
      * 非全屏下的设置弹窗
@@ -207,6 +208,7 @@ public class PlayFragment extends BaseLazyFragment {
             }
         });
         mVideoView = findViewById(R.id.mVideoView);
+        mVideoView.setOnHdrContentListener(this::switchToExoForHdr);
         mPlayLoadTip = findViewById(R.id.play_load_tip);
         mPlayLoading = findViewById(R.id.play_loading);
         mPlayLoadErr = findViewById(R.id.play_load_error);
@@ -832,6 +834,8 @@ public class PlayFragment extends BaseLazyFragment {
 
     void startPlayUrl(String url, HashMap<String, String> headers) {
         LOG.i("playUrl:" + url);
+        mCurrentUrl = url;
+        mCurrentHeaders = headers;
         if (autoRetryCount > 0 && url.contains(".m3u8")) {
             url = "http://home.jundie.top:666/unBom.php?m3u8=" + url;//尝试去bom头再次播放
         }
@@ -873,6 +877,37 @@ public class PlayFragment extends BaseLazyFragment {
         });
     }
 
+    /**
+     * FSPlayer 的 Vulkan 渲染管线对 HDR 内容处理有缺陷（HDR10 交换链与 SDR 色调映射混用，
+     * 画面严重偏暗）。检测到 HDR 内容后切换到 Exo，由系统 HDR 管线处理，画面更准确；
+     * 切换前 release 会保存当前进度，重播后自动恢复。
+     */
+    private void switchToExoForHdr() {
+        if (mVideoView == null || mVodPlayerCfg == null || mCurrentUrl == null) return;
+        try {
+            if (mVodPlayerCfg.optInt("pl", 1) == 2) return;
+            mVodPlayerCfg.put("pl", 2);
+            // TextureView 走 GPU 合成，对 HDR 亮度映射不正确（画面发黑）；
+            // SurfaceView 由 SurfaceFlinger 直出 HDR，显示最准确
+            mVodPlayerCfg.put("pr", 1);
+            mVodInfo.playerCfg = mVodPlayerCfg.toString();
+            mController.setPlayerConfig(mVodPlayerCfg);
+            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_REFRESH, mVodPlayerCfg));
+            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg);
+            mVideoView.getCurrentPosition();
+            if (mCurrentHeaders != null) {
+                mVideoView.setUrl(mCurrentUrl, mCurrentHeaders);
+            } else {
+                mVideoView.setUrl(mCurrentUrl);
+            }
+            mVideoView.release();
+            mVideoView.start();
+            Toast.makeText(getContext(), "检测到 HDR 内容，已切换 Exo 播放", Toast.LENGTH_LONG).show();
+        } catch (Throwable th) {
+            th.printStackTrace();
+        }
+    }
+
     private void initSubtitleView() {
         TrackInfo trackInfo = null;
         if (mVideoView.getMediaPlayer() instanceof IjkMediaPlayer) {
@@ -882,8 +917,8 @@ public class PlayFragment extends BaseLazyFragment {
             }
             ((IjkMediaPlayer) (mVideoView.getMediaPlayer())).setOnTimedTextListener(new IMediaPlayer.OnTimedTextListener() {
                 @Override
-                public void onTimedText(IMediaPlayer mp, IjkTimedText text) {
-                    if (mController.mSubtitleView.isInternal) {
+                public void onTimedText(IMediaPlayer mp, FSTimedText text) {
+                    if (mController.mSubtitleView.isInternal && text != null) {
                         com.github.tvbox.osc.subtitle.model.Subtitle subtitle = new com.github.tvbox.osc.subtitle.model.Subtitle();
                         subtitle.content = text.getText();
                         mController.mSubtitleView.onSubtitleChanged(subtitle);

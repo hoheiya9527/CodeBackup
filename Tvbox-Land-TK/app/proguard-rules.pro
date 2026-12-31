@@ -222,14 +222,6 @@
 -keep class com.google.gson.**{*;}
 # 某些类会反射调用zxing导致生成阿里云二维码报错
 -keep class com.google.zxing.** {*;}
-#阿里云播放器
--keep class com.alivc.**{*;}
--keep class com.aliyun.**{*;}
--keep class com.cicada.**{*;}
--dontwarn com.alivc.**
--dontwarn com.aliyun.**
--dontwarn com.cicada.**
-
 # from app -> build -> outputs -> mapping -> your_app_name -> missing_rules.txt
 # Please add these rules to your existing keep rules in order to suppress warnings.
 # This is generated automatically by the Android Gradle plugin.

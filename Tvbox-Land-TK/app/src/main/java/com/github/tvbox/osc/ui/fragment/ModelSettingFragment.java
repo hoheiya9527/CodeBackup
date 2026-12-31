@@ -477,12 +477,11 @@ public class ModelSettingFragment extends BaseLazyFragment {
             @Override
             public void onClick(View v) {
                 FastClickCheckUtil.check(v);
-                int defaultPos = Hawk.get(HawkConfig.PLAY_TYPE, 0);
+                int defaultPos = PlayerHelper.normalizePlayerType(Hawk.get(HawkConfig.PLAY_TYPE, 0));
                 ArrayList<Integer> players = new ArrayList<>();
                 players.add(0);
                 players.add(1);
                 players.add(2);
-                players.add(3);
                 players.add(10);
                 players.add(11);
                 players.add(12);

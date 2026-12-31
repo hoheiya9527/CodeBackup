@@ -1,7 +1,10 @@
 package com.github.tvbox.osc.base;
 
 import android.content.Context;
+import android.content.ComponentCallbacks;
+import android.content.res.Configuration;
 import android.os.Environment;
+import android.util.DisplayMetrics;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -81,6 +84,17 @@ public class App extends MultiDexApplication {
                 .setSupportDP(false)
                 .setSupportSP(false)
                 .setSupportSubunits(Subunits.MM);
+        syncAutoSizeScreenSize(getResources().getDisplayMetrics());
+        registerComponentCallbacks(new ComponentCallbacks() {
+            @Override
+            public void onConfigurationChanged(Configuration newConfig) {
+                syncAutoSizeScreenSize(getResources().getDisplayMetrics());
+            }
+
+            @Override
+            public void onLowMemory() {
+            }
+        });
         PlayerHelper.init();
 
         // Delete Cache
@@ -136,7 +150,7 @@ public class App extends MultiDexApplication {
         putDefault(HawkConfig.SHOW_PREVIEW, true);           //窗口预览: true=开启, false=关闭
         putDefault(HawkConfig.PLAY_SCALE, 0);                //画面缩放: 0=默认, 1=16:9, 2=4:3, 3=填充, 4=原始, 5=裁剪
         putDefault(HawkConfig.BACKGROUND_PLAY_TYPE, 0);      //后台：0=关闭, 1=开启, 2=画中画
-        putDefault(HawkConfig.PLAY_TYPE, 1);                 //播放器: 0=系统, 1=IJK, 2=Exo, 3=MX, 4=Reex, 5=Kodi
+        putDefault(HawkConfig.PLAY_TYPE, 1);                 //播放器: 0=系统, 1=FSPlayer, 2=Exo, 10=MX, 11=Reex, 12=Kodi
         putDefault(HawkConfig.IJK_CODEC, "硬解码");           //IJK解码: 软解码, 硬解码
         // 系统选项
         putDefault(HawkConfig.HOME_LOCALE, 0);               //语言: 0=中文, 1=英文
@@ -182,6 +196,22 @@ public class App extends MultiDexApplication {
 
     public String getDashData() {
         return dashData;
+    }
+
+    /**
+     * AndroidAutoSize 在进程启动时会缓存屏幕尺寸。冷启动时系统可能先以竖屏尺寸创建页面，
+     * 随后才因为页面固定横屏而旋转，导致缓存的宽度偏小、整个界面缩放异常。
+     * 应用内所有页面均为横屏，这里统一按横屏方向同步屏幕尺寸，避免启动阶段的缩放错误。
+     */
+    public static void syncAutoSizeScreenSize(DisplayMetrics displayMetrics) {
+        if (displayMetrics == null || displayMetrics.widthPixels <= 0 || displayMetrics.heightPixels <= 0) {
+            return;
+        }
+        int screenWidth = Math.max(displayMetrics.widthPixels, displayMetrics.heightPixels);
+        int screenHeight = Math.min(displayMetrics.widthPixels, displayMetrics.heightPixels);
+        AutoSizeConfig config = AutoSizeConfig.getInstance();
+        config.setScreenWidth(screenWidth);
+        config.setScreenHeight(screenHeight);
     }
 
     // ========== Toast拦截 ==========

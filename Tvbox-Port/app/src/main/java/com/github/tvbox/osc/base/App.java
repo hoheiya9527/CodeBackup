@@ -84,8 +84,8 @@ public class App extends MultiDexApplication {
 
         putDefault(HawkConfig.API_URL, URL_DEFAULT);
         putDefault(HawkConfig.HOME_REC, 0);                  //推荐: 0=豆瓣热播, 1=站点推荐
-        putDefault(HawkConfig.PLAY_TYPE, 1);                 //播放器: 0=系统, 1=IJK, 2=Exo
-        putDefault(HawkConfig.IJK_CODEC, "硬解码");           //IJK解码: 软解码, 硬解码
+        putDefault(HawkConfig.PLAY_TYPE, 1);                 //播放器: 0=系统, 1=FSPlayer, 2=Exo, 10=MX, 11=Reex, 12=Kodi
+        putDefault(HawkConfig.IJK_CODEC, "硬解码");           //FSPlayer解码: 软解码, 硬解码
         putDefault(HawkConfig.PLAY_RENDER, 0);               //默认渲染0-textureView 1-Surface
         putDefault(HawkConfig.BACKGROUND_PLAY_TYPE, 2);       //后台播放: 0 关闭,1 开启,2 画中画
         putDefault(HawkConfig.PARSE_WEBVIEW, true);          //嗅探Webview: true=系统自带, false=XWalkView

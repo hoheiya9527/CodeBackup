@@ -200,7 +200,7 @@ public class IjkPlayer extends AbstractPlayer implements IMediaPlayer.OnErrorLis
 
     @Override
     public long getTcpSpeed() {
-        return mMediaPlayer.getTcpSpeed();
+        return mMediaPlayer == null ? 0 : mMediaPlayer.getTcpSpeed();
     }
 
     @Override

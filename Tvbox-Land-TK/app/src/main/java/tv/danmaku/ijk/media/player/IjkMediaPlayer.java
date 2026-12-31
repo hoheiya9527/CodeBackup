@@ -219,7 +219,7 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
         synchronized (IjkMediaPlayer.class) {
             if (!mIsNativeInitialized) {
                 native_init();
-                IjkMediaPlayer.native_setDot(dotOpen ? dotPort : 0);
+                IjkMediaPlayer.applyNativeDotPort(dotOpen ? dotPort : 0);
                 mIsNativeInitialized = true;
             }
         }
@@ -1369,6 +1369,20 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
 
     private static volatile int dotPort = 0;
     private static volatile boolean dotOpen = false;
+    private static volatile boolean sNativeSetDotAvailable = true;
+
+    private static void applyNativeDotPort(int port) {
+        if (!sNativeSetDotAvailable) {
+            return;
+        }
+        try {
+            native_setDot(port);
+        } catch (UnsatisfiedLinkError error) {
+            // 新版社区 IJK 原生库不再包含 TVBox 定制的 native_setDot 符号，优雅降级
+            sNativeSetDotAvailable = false;
+            Log.w(TAG, "native_setDot is not available in the current ijkplayer native library");
+        }
+    }
 
     public static void setDotPort(boolean open, int p) {
         dotOpen = open;
@@ -1378,7 +1392,7 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
     public static void toggleDotPort(boolean open) {
         dotOpen = open;
         if (mIsNativeInitialized) {
-            native_setDot(dotOpen ? dotPort : 0);
+            applyNativeDotPort(dotOpen ? dotPort : 0);
         }
     }
 
