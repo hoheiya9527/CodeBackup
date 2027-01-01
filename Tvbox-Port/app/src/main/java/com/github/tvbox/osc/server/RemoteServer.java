@@ -164,7 +164,9 @@ public class RemoteServer extends NanoHTTPD {
                     }
                     return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, "application/dns-message", new ByteArrayInputStream(rs), rs.length);
                 } else if (fileName.equals("/m3u8")) {
-                    return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK,  NanoHTTPD.MIME_PLAINTEXT, m3u8Content);
+                    // FFmpeg(FSPlayer) 的 hls 探测器要求 URL 以 .m3u8 结尾或 MIME 为标准 HLS 类型，
+                    // 返回 text/plain 会被判定为 "Not detecting m3u8/hls with non standard extension and non standard mime type"
+                    return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, "application/vnd.apple.mpegurl", m3u8Content);
                 }
             } else if (session.getMethod() == Method.POST) {
                 Map < String, String > files = new HashMap < String, String > ();
