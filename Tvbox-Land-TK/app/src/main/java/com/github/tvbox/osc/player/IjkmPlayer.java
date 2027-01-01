@@ -59,6 +59,10 @@ public class IjkmPlayer extends FsPlayer {
         mMediaPlayer.setOption(FSPlayer.OPT_CATEGORY_FORMAT, "dns_cache_clear", 1);
         mMediaPlayer.setOption(FSPlayer.OPT_CATEGORY_FORMAT, "dns_cache_timeout", -1);
         mMediaPlayer.setOption(FSPlayer.OPT_CATEGORY_FORMAT,"safe",0);
+        // FSPlayer 的 fs_hls 解复用器默认开启分片扩展名校验（extension_picky=1），
+        // 代理分片 URL（如 /proxy?do=seg&url=xxx.ts?hash=xxx）不以 .ts 结尾会被判定为
+        // "not in allowed_segment_extensions" 而报 AVERROR_INVALIDDATA，关闭该校验
+        mMediaPlayer.setOption(FSPlayer.OPT_CATEGORY_FORMAT, "extension_picky", 0);
         super.setOptions();
     }
 
