@@ -98,6 +98,7 @@ public class LiveActivity extends BaseActivity {
     private FrameLayout mCctvWebContainer;
     private View mCctvWebControls;
     private ImageView mCctvWebPlayPause;
+    private ImageView mCctvWebChannel;
     private ImageView mCctvWebFullscreen;
     private CctvWebPlayer mCctvWebPlayer;
     private String mCctvWebLastError = "";
@@ -181,6 +182,7 @@ public class LiveActivity extends BaseActivity {
         mCctvWebView = findViewById(R.id.mCctvWebView);
         mCctvWebControls = findViewById(R.id.mCctvWebControls);
         mCctvWebPlayPause = findViewById(R.id.mCctvWebPlayPause);
+        mCctvWebChannel = findViewById(R.id.mCctvWebChannel);
         mCctvWebFullscreen = findViewById(R.id.mCctvWebFullscreen);
         initCctvWebPlayer();
 
@@ -250,10 +252,6 @@ public class LiveActivity extends BaseActivity {
 
     @Override
     public void onBackPressed() {
-        if (mCctvWebIsFullscreen) {
-            exitCctvWebFullscreen();
-            return;
-        }
         if (tvRightSettingLayout.getVisibility() == View.VISIBLE) {
             mHandler.removeCallbacks(mHideSettingLayoutRun);
             mHandler.post(mHideSettingLayoutRun);
@@ -266,6 +264,8 @@ public class LiveActivity extends BaseActivity {
             mSettingRightDialog.dismiss();
         } else if (mAllChannelRightDialog != null && mAllChannelRightDialog.isShow()) {
             mAllChannelRightDialog.dismiss();
+        } else if (mCctvWebIsFullscreen) {
+            exitCctvWebFullscreen();
         } else if (!mVideoView.onBackPressed()) {
             super.onBackPressed();
         }
@@ -407,6 +407,14 @@ public class LiveActivity extends BaseActivity {
             // showChannelInfo();
             return true;
         }
+        boolean wasWebFullscreen = mCctvWebIsFullscreen;
+        boolean wasDirectFullscreen = mVideoView != null && mVideoView.isFullScreen();
+        boolean targetWebPlayback = (changeSource ? currentLiveChannelItem
+                : getLiveChannels(channelGroupIndex).get(liveChannelIndex)).isWebPlayback();
+        if (wasDirectFullscreen && targetWebPlayback) {
+            // 从普通频道全屏切换到央视网时，先退出 dkplayer 全屏容器，避免覆盖网页播放器。
+            mVideoView.stopFullScreen();
+        }
         mVideoView.release();
         if (!changeSource) {
             currentChannelGroupIndex = channelGroupIndex;
@@ -424,13 +432,21 @@ public class LiveActivity extends BaseActivity {
 
         if (webPlayback) {
             startCctvWebPlayback(currentLiveChannelItem);
+            if (wasDirectFullscreen) {
+                enterCctvWebFullscreen();
+            }
+            bringAllChannelDialogToFront();
             return true;
         }
-        stopCctvWebPlayback();
+        stopCctvWebPlayback(!wasWebFullscreen);
         mVideoView.setVisibility(View.VISIBLE);
         mVideoView.setUrl(currentLiveChannelItem.getUrl(), ApiConfig.get().getLiveHeader());
         // showChannelInfo();
         mVideoView.start();
+        if (wasWebFullscreen) {
+            enterDirectFullscreen();
+        }
+        bringAllChannelDialogToFront();
         return true;
     }
 
@@ -641,6 +657,12 @@ public class LiveActivity extends BaseActivity {
         if (mCctvWebFullscreen != null) {
             mCctvWebFullscreen.setOnClickListener(view -> toggleCctvWebFullscreen());
         }
+        if (mCctvWebChannel != null) {
+            mCctvWebChannel.setOnClickListener(view -> {
+                showAllChannelDialog();
+                showCctvWebControls();
+            });
+        }
     }
 
     private void startCctvWebPlayback(LiveChannelItem channel) {
@@ -665,8 +687,8 @@ public class LiveActivity extends BaseActivity {
         mCctvWebPlayer.play(channel.getUrl());
     }
 
-    private void stopCctvWebPlayback() {
-        exitCctvWebFullscreen();
+    private void stopCctvWebPlayback(boolean restorePortrait) {
+        exitCctvWebFullscreen(restorePortrait);
         hideCctvWebControls();
         mCctvWebPaused = false;
         if (mCctvWebContainer != null) {
@@ -687,6 +709,9 @@ public class LiveActivity extends BaseActivity {
     private void showCctvWebControls() {
         if (mCctvWebControls == null) {
             return;
+        }
+        if (mCctvWebChannel != null) {
+            mCctvWebChannel.setVisibility(mCctvWebIsFullscreen ? View.VISIBLE : View.GONE);
         }
         mCctvWebControls.setVisibility(View.VISIBLE);
         mHandler.removeCallbacks(mHideCctvWebControlsRun);
@@ -762,6 +787,10 @@ public class LiveActivity extends BaseActivity {
     }
 
     private void exitCctvWebFullscreen() {
+        exitCctvWebFullscreen(true);
+    }
+
+    private void exitCctvWebFullscreen(boolean restorePortrait) {
         if (!mCctvWebIsFullscreen || mCctvWebContainer == null) {
             return;
         }
@@ -789,9 +818,26 @@ public class LiveActivity extends BaseActivity {
         if (mCctvWebFullscreen != null) {
             mCctvWebFullscreen.setSelected(false);
         }
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-        applyCctvWebFullscreenBars(false);
+        if (restorePortrait) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            applyCctvWebFullscreenBars(false);
+        }
         hideCctvWebControls();
+    }
+
+    private void enterDirectFullscreen() {
+        if (mVideoView == null) {
+            return;
+        }
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        mVideoView.startFullScreen();
+        applyCctvWebFullscreenBars(true);
+    }
+
+    private void bringAllChannelDialogToFront() {
+        if (mAllChannelRightDialog != null && mAllChannelRightDialog.isShow()) {
+            mAllChannelRightDialog.bringToFront();
+        }
     }
 
     private void applyCctvWebFullscreenBars(boolean fullscreen) {
