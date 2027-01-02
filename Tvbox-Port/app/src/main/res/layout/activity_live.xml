@@ -17,6 +17,63 @@
 			android:layout_width="match_parent"
 			android:layout_height="300dp" />
 
+		<FrameLayout
+			android:id="@+id/mCctvWebContainer"
+			android:layout_width="match_parent"
+			android:layout_height="match_parent"
+			android:visibility="gone">
+
+			<WebView
+				android:id="@+id/mCctvWebView"
+				android:layout_width="match_parent"
+				android:layout_height="match_parent"
+				android:background="@android:color/black"
+				android:visibility="gone" />
+
+			<View
+				android:id="@+id/mCctvCover"
+				android:layout_width="match_parent"
+				android:layout_height="match_parent"
+				android:background="@android:color/black"
+				android:clickable="false"
+				android:focusable="false"
+				android:visibility="gone" />
+
+			<LinearLayout
+				android:id="@+id/mCctvWebControls"
+				android:layout_width="match_parent"
+				android:layout_height="48dp"
+				android:layout_gravity="bottom"
+				android:background="#99000000"
+				android:gravity="center_vertical"
+				android:orientation="horizontal"
+				android:paddingLeft="12dp"
+				android:paddingRight="12dp"
+				android:visibility="gone">
+
+				<ImageView
+					android:id="@+id/mCctvWebPlayPause"
+					android:layout_width="40dp"
+					android:layout_height="40dp"
+					android:padding="6dp"
+					android:src="@drawable/ic_pause"
+					app:tint="@android:color/white" />
+
+				<Space
+					android:layout_width="0dp"
+					android:layout_height="1dp"
+					android:layout_weight="1" />
+
+				<ImageView
+					android:id="@+id/mCctvWebFullscreen"
+					android:layout_width="40dp"
+					android:layout_height="40dp"
+					android:padding="6dp"
+					android:src="@drawable/dkplayer_selector_full_screen_button"
+					app:tint="@android:color/white" />
+			</LinearLayout>
+		</FrameLayout>
+
 		<LinearLayout
 			android:id="@+id/tvRightSettingLayout"
 			android:layout_width="wrap_content"

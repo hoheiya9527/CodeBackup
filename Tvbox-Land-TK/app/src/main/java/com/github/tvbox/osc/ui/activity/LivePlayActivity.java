@@ -11,11 +11,13 @@ import android.os.Handler;
 import android.text.TextUtils;
 import android.util.Base64;
 import android.util.Log;
+import android.view.GestureDetector;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
+import android.webkit.WebView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
@@ -41,6 +43,7 @@ import com.github.tvbox.osc.bean.LivePlayerManager;
 import com.github.tvbox.osc.bean.LiveSettingGroup;
 import com.github.tvbox.osc.bean.LiveSettingItem;
 import com.github.tvbox.osc.event.RefreshEvent;
+import com.github.tvbox.osc.player.CctvWebPlayer;
 import com.github.tvbox.osc.player.controller.LiveController;
 import com.github.tvbox.osc.ui.adapter.ApiHistoryDialogAdapter;
 import com.github.tvbox.osc.ui.adapter.LiveChannelGroupAdapter;
@@ -54,6 +57,7 @@ import com.github.tvbox.osc.ui.dialog.LivePasswordDialog;
 import com.github.tvbox.osc.util.EpgUtil;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.HawkConfig;
+import com.github.tvbox.osc.util.live.CctvLiveSource;
 import com.github.tvbox.osc.util.live.TxtSubscribe;
 import com.google.gson.JsonArray;
 import com.lzy.okgo.OkGo;
@@ -100,6 +104,9 @@ public class LivePlayActivity extends BaseActivity {
     // Main View
     private VideoView mVideoView;
     private LiveController controller;
+    private WebView mCctvWebView;
+    private CctvWebPlayer mCctvWebPlayer;
+    private String mCctvWebLastError = "";
 
     // Left Channel View
     private LinearLayout tvLeftChannelListLayout;
@@ -235,6 +242,8 @@ public class LivePlayActivity extends BaseActivity {
         EventBus.getDefault().register(this);
         setLoadSir(findViewById(R.id.live_root));
         mVideoView = findViewById(R.id.mVideoView);
+        mCctvWebView = findViewById(R.id.mCctvWebView);
+        initCctvWebPlayer();
 
         tvSelectedChannel = findViewById(R.id.tv_selected_channel);
         tv_size = findViewById(R.id.tv_size);                 // Resolution
@@ -408,22 +417,22 @@ public class LivePlayActivity extends BaseActivity {
 
             int grpIndx = 0;
             int chaIndx = 0;
+            boolean found = false;
             int getMin = 1;
-            int getMax;
-            for (int j = 0; j < 20; j++) {
-                getMax = getMin + getLiveChannels(j).size() - 1;
-
-                if (selectedChannelNumber >= getMin && selectedChannelNumber <= getMax) {
+            for (int j = 0; j < liveChannelGroupList.size(); j++) {
+                int size = getLiveChannels(j).size();
+                int getMax = getMin + size - 1;
+                if (size > 0 && selectedChannelNumber >= getMin && selectedChannelNumber <= getMax) {
                     grpIndx = j;
-                    chaIndx = selectedChannelNumber - getMin + 1;
+                    chaIndx = selectedChannelNumber - getMin;
+                    found = true;
                     break;
-                } else {
-                    getMin = getMax + 1;
                 }
+                getMin += size;
             }
 
-            if (selectedChannelNumber > 0) {
-                playChannel(grpIndx, chaIndx - 1, false);
+            if (found) {
+                playChannel(grpIndx, chaIndx, false);
             }
             selectedChannelNumber = 0;
         }
@@ -505,6 +514,9 @@ public class LivePlayActivity extends BaseActivity {
         if (mVideoView != null) {
             mVideoView.resume();
         }
+        if (mCctvWebPlayer != null) {
+            mCctvWebPlayer.resumeFromBackground();
+        }
     }
 
     @Override
@@ -516,6 +528,9 @@ public class LivePlayActivity extends BaseActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        if (mCctvWebPlayer != null && !(supportsPiPMode() && isInPictureInPictureMode())) {
+            mCctvWebPlayer.pauseForBackground();
+        }
         if (mVideoView != null) {
             if (supportsPiPMode()) {
                 if (isInPictureInPictureMode()) {
@@ -539,6 +554,9 @@ public class LivePlayActivity extends BaseActivity {
             if (!isInPictureInPictureMode()) {
                 // Closed playback
                 if (onStopCalled) {
+                    if (mCctvWebPlayer != null) {
+                        mCctvWebPlayer.stop();
+                    }
                     mVideoView.release();
                 }
             }
@@ -548,6 +566,10 @@ public class LivePlayActivity extends BaseActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (mCctvWebPlayer != null) {
+            mCctvWebPlayer.destroy();
+            mCctvWebPlayer = null;
+        }
         if (mVideoView != null) {
             mVideoView.release();
             mVideoView = null;
@@ -937,9 +959,10 @@ public class LivePlayActivity extends BaseActivity {
         mVideoView.release();
         currentLiveChannelItem = getLiveChannels(currentChannelGroupIndex).get(currentLiveChannelIndex);
         Hawk.put(HawkConfig.LIVE_CHANNEL, currentLiveChannelItem.getChannelName());
+        boolean webPlayback = currentLiveChannelItem.isWebPlayback();
         livePlayerManager.getLiveChannelPlayer(mVideoView, currentLiveChannelItem.getChannelName());
         channel_Name = currentLiveChannelItem;
-        currentLiveChannelItem.setinclude_back(currentLiveChannelItem.getUrl().indexOf("PLTV/8888") != -1);
+        currentLiveChannelItem.setinclude_back(!webPlayback && currentLiveChannelItem.getUrl().indexOf("PLTV/8888") != -1);
         mHandler.post(tv_sys_timeRunnable);
         tv_channelname.setText(channel_Name.getChannelName());
         tv_channelnum.setText("" + channel_Name.getChannelNum());
@@ -950,6 +973,13 @@ public class LivePlayActivity extends BaseActivity {
         }
 
         getEpg(new Date());
+        if (webPlayback) {
+            startCctvWebPlayback(currentLiveChannelItem);
+            showChannelInfo();
+            return true;
+        }
+        stopCctvWebPlayback();
+        mVideoView.setVisibility(View.VISIBLE);
         mVideoView.setUrl(currentLiveChannelItem.getUrl(), setPlayHeaders(currentLiveChannelItem.getUrl()));
         showChannelInfo();
         mVideoView.start();
@@ -974,7 +1004,8 @@ public class LivePlayActivity extends BaseActivity {
             livePlayerManager.getLiveChannelPlayer(mVideoView, currentLiveChannelItem.getChannelName());
         }
         channel_Name = currentLiveChannelItem;
-        currentLiveChannelItem.setinclude_back(currentLiveChannelItem.getUrl().indexOf("PLTV/8888") != -1);
+        boolean webPlayback = currentLiveChannelItem.isWebPlayback();
+        currentLiveChannelItem.setinclude_back(!webPlayback && currentLiveChannelItem.getUrl().indexOf("PLTV/8888") != -1);
 
         // takagen99 : Moved update of Channel Info here before getting EPG (no dependency on EPG)
         mHandler.post(tv_sys_timeRunnable);
@@ -989,6 +1020,13 @@ public class LivePlayActivity extends BaseActivity {
         }
 
         getEpg(new Date());
+        if (webPlayback) {
+            startCctvWebPlayback(currentLiveChannelItem);
+            showChannelInfo();
+            return true;
+        }
+        stopCctvWebPlayback();
+        mVideoView.setVisibility(View.VISIBLE);
         mVideoView.setUrl(currentLiveChannelItem.getUrl(), setPlayHeaders(currentLiveChannelItem.getUrl()));
         showChannelInfo();
         mVideoView.start();
@@ -1189,6 +1227,92 @@ public class LivePlayActivity extends BaseActivity {
         controller.setDoubleTapTogglePlayEnabled(false);
         mVideoView.setVideoController(controller);
         mVideoView.setProgressManager(null);
+    }
+
+    private void initCctvWebPlayer() {
+        if (mCctvWebView == null) {
+            return;
+        }
+        mCctvWebPlayer = new CctvWebPlayer(this, mCctvWebView, findViewById(R.id.mCctvCover));
+        mCctvWebPlayer.setListener(new CctvWebPlayer.Listener() {
+            @Override
+            public void onPageError(String message) {
+                Toast.makeText(App.getInstance(), message, Toast.LENGTH_SHORT).show();
+            }
+
+            @Override
+            public void onStateChanged(CctvWebPlayer.State state) {
+                if (tv_size == null) {
+                    return;
+                }
+                if (state.width > 0 && state.height > 0) {
+                    tv_size.setText(state.width + " x " + state.height);
+                } else if (state.hasPlayer) {
+                    tv_size.setText("网页播放");
+                }
+                if (state.errorCode != 0) {
+                    String message = "视频解码错误（" + state.errorCode + "）";
+                    if (!message.equals(mCctvWebLastError)) {
+                        mCctvWebLastError = message;
+                        Toast.makeText(App.getInstance(), message, Toast.LENGTH_SHORT).show();
+                    }
+                } else if (state.lastError != null && !state.lastError.isEmpty()
+                        && !state.lastError.equals(mCctvWebLastError)) {
+                    mCctvWebLastError = state.lastError;
+                    Toast.makeText(App.getInstance(), state.lastError, Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        final GestureDetector gestureDetector = new GestureDetector(this,
+                new GestureDetector.SimpleOnGestureListener() {
+                    @Override
+                    public boolean onDown(@NonNull MotionEvent e) {
+                        return true;
+                    }
+
+                    @Override
+                    public boolean onSingleTapConfirmed(@NonNull MotionEvent e) {
+                        int fiveScreen = PlayerUtils.getScreenWidth(mContext, true) / 5;
+                        if (e.getX() >= 0 && e.getX() < fiveScreen * 2) {
+                            showChannelList();
+                        } else if (e.getX() < fiveScreen * 3) {
+                            toggleChannelInfo();
+                        } else {
+                            showSettingGroup();
+                        }
+                        return true;
+                    }
+
+                    @Override
+                    public void onLongPress(@NonNull MotionEvent e) {
+                        showSettingGroup();
+                    }
+                });
+        mCctvWebView.setOnTouchListener((view, event) -> {
+            gestureDetector.onTouchEvent(event);
+            return true;
+        });
+    }
+
+    private void startCctvWebPlayback(LiveChannelItem channel) {
+        if (mCctvWebPlayer == null || channel == null) {
+            return;
+        }
+        mHandler.removeCallbacks(mConnectTimeoutChangeSourceRun);
+        mHandler.removeCallbacks(mConnectTimeoutReplayRun);
+        if (mVideoView != null) {
+            mVideoView.release();
+            mVideoView.setVisibility(View.GONE);
+        }
+        tv_size.setText("网页播放");
+        mCctvWebLastError = "";
+        mCctvWebPlayer.play(channel.getUrl());
+    }
+
+    private void stopCctvWebPlayback() {
+        if (mCctvWebPlayer != null) {
+            mCctvWebPlayer.stop();
+        }
     }
 
     private final Runnable mConnectTimeoutChangeSourceRun = new Runnable() {
@@ -1639,6 +1763,11 @@ public class LivePlayActivity extends BaseActivity {
 
     private void clickSettingItem(int position) {
         int settingGroupIndex = liveSettingGroupAdapter.getSelectedGroupIndex();
+        if (currentLiveChannelItem != null && currentLiveChannelItem.isWebPlayback()
+                && (settingGroupIndex == 1 || settingGroupIndex == 2)) {
+            Toast.makeText(App.getInstance(), "网页播放暂不支持该设置", Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (settingGroupIndex < 4) {
             if (position == liveSettingItemAdapter.getSelectedItemIndex())
                 return;
@@ -1774,20 +1903,22 @@ public class LivePlayActivity extends BaseActivity {
 
     private void initLiveChannelList() {
         List<LiveChannelGroup> list = ApiConfig.get().getChannelGroupList();
-        if (list.isEmpty()) {
-            Toast.makeText(App.getInstance(), getString(R.string.act_live_play_empty_channel), Toast.LENGTH_SHORT).show();
-            finish();
-            return;
-        }
-
         if (list.size() == 1 && list.get(0).getGroupName().startsWith("http://127.0.0.1")) {
             loadProxyLives(list.get(0).getGroupName());
         } else {
             liveChannelGroupList.clear();
-            liveChannelGroupList.addAll(list);
+            // 内置「央视网」分组始终置顶，即使配置源为空或加载失败也仍可观看。
+            liveChannelGroupList.addAll(CctvLiveSource.prependTo(list));
             showSuccess();
             initLiveState();
         }
+    }
+
+    private void showBuiltInCctvChannelsOnly() {
+        liveChannelGroupList.clear();
+        liveChannelGroupList.addAll(CctvLiveSource.prependTo(new ArrayList<>()));
+        showSuccess();
+        initLiveState();
     }
 
     //加载列表
@@ -1797,12 +1928,12 @@ public class LivePlayActivity extends BaseActivity {
             url = new String(Base64.decode(parsedUrl.getQueryParameter("ext"), Base64.DEFAULT | Base64.URL_SAFE | Base64.NO_WRAP), "UTF-8");
             if (url.equals("")) {
                 Toast.makeText(App.getInstance(), getString(R.string.act_live_play_empty_live_url), Toast.LENGTH_LONG).show();
-                finish();
+                showBuiltInCctvChannelsOnly();
                 return;
             }
         } catch (Throwable th) {
             Toast.makeText(App.getInstance(), getString(R.string.act_live_play_empty_channel), Toast.LENGTH_SHORT).show();
-            finish();
+            showBuiltInCctvChannelsOnly();
             return;
         }
         showLoading();
@@ -1822,14 +1953,8 @@ public class LivePlayActivity extends BaseActivity {
                 TxtSubscribe.parse(linkedHashMap, response.body());
                 livesArray = TxtSubscribe.live2JsonArray(linkedHashMap);
                 ApiConfig.get().loadLives(livesArray);
-                List<LiveChannelGroup> list = ApiConfig.get().getChannelGroupList();
-                if (list.isEmpty()) {
-                    Toast.makeText(App.getInstance(), getString(R.string.act_live_play_empty_channel), Toast.LENGTH_SHORT).show();
-                    finish();
-                    return;
-                }
                 liveChannelGroupList.clear();
-                liveChannelGroupList.addAll(list);
+                liveChannelGroupList.addAll(CctvLiveSource.prependTo(ApiConfig.get().getChannelGroupList()));
 
                 mHandler.post(new Runnable() {
                     @Override
@@ -1845,7 +1970,13 @@ public class LivePlayActivity extends BaseActivity {
                 super.onError(response);
                 Log.d("test", "==loadProxyLives==onError");
                 Toast.makeText(App.getInstance(), getString(R.string.act_live_play_network_error), Toast.LENGTH_LONG).show();
-                finish();
+                // 外部直播源加载失败时仍保留内置央视网分组，避免直接退出直播。
+                mHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        showBuiltInCctvChannelsOnly();
+                    }
+                });
             }
         });
     }

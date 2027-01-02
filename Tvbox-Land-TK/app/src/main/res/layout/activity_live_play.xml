@@ -15,6 +15,22 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
+    <WebView
+        android:id="@+id/mCctvWebView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@android:color/black"
+        android:visibility="gone" />
+
+    <View
+        android:id="@+id/mCctvCover"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@android:color/black"
+        android:clickable="false"
+        android:focusable="false"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/tv_selected_channel"
         android:layout_width="wrap_content"

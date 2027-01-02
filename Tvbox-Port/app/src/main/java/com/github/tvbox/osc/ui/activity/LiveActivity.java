@@ -5,15 +5,20 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.IntEvaluator;
 import android.animation.ObjectAnimator;
 import android.content.Context;
+import android.content.pm.ActivityInfo;
 import android.net.Uri;
 import android.os.CountDownTimer;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
+import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -37,6 +42,7 @@ import com.github.tvbox.osc.bean.LiveChannelItem;
 import com.github.tvbox.osc.bean.LivePlayerManager;
 import com.github.tvbox.osc.bean.LiveSettingGroup;
 import com.github.tvbox.osc.bean.LiveSettingItem;
+import com.github.tvbox.osc.player.CctvWebPlayer;
 import com.github.tvbox.osc.player.controller.LiveNewController;
 import com.github.tvbox.osc.ui.adapter.LiveChannelGroupNewAdapter;
 import com.github.tvbox.osc.ui.adapter.LiveChannelItemNewAdapter;
@@ -53,6 +59,7 @@ import com.github.tvbox.osc.ui.widget.PlayerMenuView;
 import com.github.tvbox.osc.ui.widget.PlayerTitleView;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.HawkConfig;
+import com.github.tvbox.osc.util.live.CctvLiveSource;
 import com.github.tvbox.osc.util.live.TxtSubscribe;
 import com.google.gson.JsonArray;
 import com.gyf.immersionbar.BarHide;
@@ -87,6 +94,18 @@ import xyz.doikki.videoplayer.player.VideoView;
 public class LiveActivity extends BaseActivity {
     public static Context context;
     private VideoView mVideoView;
+    private WebView mCctvWebView;
+    private FrameLayout mCctvWebContainer;
+    private View mCctvWebControls;
+    private ImageView mCctvWebPlayPause;
+    private ImageView mCctvWebFullscreen;
+    private CctvWebPlayer mCctvWebPlayer;
+    private String mCctvWebLastError = "";
+    private boolean mCctvWebPaused = false;
+    private boolean mCctvWebIsFullscreen = false;
+    private ViewGroup mCctvWebOriginalParent;
+    private ViewGroup.LayoutParams mCctvWebOriginalLayoutParams;
+    private int mCctvWebOriginalIndex = -1;
     private TextView tvChannelInfo;
     private LinearLayout tvLeftChannelListLayout;
     private RecyclerView mChannelGroupView;
@@ -158,6 +177,12 @@ public class LiveActivity extends BaseActivity {
 
         setLoadSir(findViewById(R.id.live_root));
         mVideoView = findViewById(R.id.mVideoView);
+        mCctvWebContainer = findViewById(R.id.mCctvWebContainer);
+        mCctvWebView = findViewById(R.id.mCctvWebView);
+        mCctvWebControls = findViewById(R.id.mCctvWebControls);
+        mCctvWebPlayPause = findViewById(R.id.mCctvWebPlayPause);
+        mCctvWebFullscreen = findViewById(R.id.mCctvWebFullscreen);
+        initCctvWebPlayer();
 
         tvLeftChannelListLayout = findViewById(R.id.tvLeftChannnelListLayout);
 
@@ -225,6 +250,10 @@ public class LiveActivity extends BaseActivity {
 
     @Override
     public void onBackPressed() {
+        if (mCctvWebIsFullscreen) {
+            exitCctvWebFullscreen();
+            return;
+        }
         if (tvRightSettingLayout.getVisibility() == View.VISIBLE) {
             mHandler.removeCallbacks(mHideSettingLayoutRun);
             mHandler.post(mHideSettingLayoutRun);
@@ -294,12 +323,18 @@ public class LiveActivity extends BaseActivity {
         if (mVideoView != null) {
             mVideoView.resume();
         }
+        if (mCctvWebPlayer != null) {
+            mCctvWebPlayer.resumeFromBackground();
+        }
     }
 
 
     @Override
     protected void onPause() {
         super.onPause();
+        if (mCctvWebPlayer != null) {
+            mCctvWebPlayer.pauseForBackground();
+        }
         if (mVideoView != null) {
             mVideoView.pause();
         }
@@ -308,6 +343,10 @@ public class LiveActivity extends BaseActivity {
     @Override
     protected void onDestroy() {
         mHandler.removeCallbacksAndMessages(null);
+        if (mCctvWebPlayer != null) {
+            mCctvWebPlayer.destroy();
+            mCctvWebPlayer = null;
+        }
         super.onDestroy();
         if (mVideoView != null) {
             mVideoView.release();
@@ -379,13 +418,16 @@ public class LiveActivity extends BaseActivity {
         channel_Name = currentLiveChannelItem;
         isSHIYI = false;
         isBack = false;
-        if (currentLiveChannelItem.getUrl().indexOf("PLTV/8888") != -1) {
-            currentLiveChannelItem.setinclude_back(true);
-        } else {
-            currentLiveChannelItem.setinclude_back(false);
-        }
+        boolean webPlayback = currentLiveChannelItem.isWebPlayback();
+        currentLiveChannelItem.setinclude_back(!webPlayback && currentLiveChannelItem.getUrl().indexOf("PLTV/8888") != -1);
         showBottomEpg();
 
+        if (webPlayback) {
+            startCctvWebPlayback(currentLiveChannelItem);
+            return true;
+        }
+        stopCctvWebPlayback();
+        mVideoView.setVisibility(View.VISIBLE);
         mVideoView.setUrl(currentLiveChannelItem.getUrl(), ApiConfig.get().getLiveHeader());
         // showChannelInfo();
         mVideoView.start();
@@ -548,6 +590,226 @@ public class LiveActivity extends BaseActivity {
         controller.setDoubleTapTogglePlayEnabled(false);
         mVideoView.setVideoController(controller);
         mVideoView.setProgressManager(null);
+    }
+
+    private void initCctvWebPlayer() {
+        if (mCctvWebView == null) {
+            return;
+        }
+        mCctvWebPlayer = new CctvWebPlayer(this, mCctvWebView, findViewById(R.id.mCctvCover));
+        mCctvWebPlayer.setListener(new CctvWebPlayer.Listener() {
+            @Override
+            public void onPageError(String message) {
+                Toast.makeText(App.getInstance(), message, Toast.LENGTH_SHORT).show();
+            }
+
+            @Override
+            public void onStateChanged(CctvWebPlayer.State state) {
+                if (state.errorCode != 0) {
+                    String message = "视频解码错误（" + state.errorCode + "）";
+                    if (!message.equals(mCctvWebLastError)) {
+                        mCctvWebLastError = message;
+                        Toast.makeText(App.getInstance(), message, Toast.LENGTH_SHORT).show();
+                    }
+                } else if (state.lastError != null && !state.lastError.isEmpty()
+                        && !state.lastError.equals(mCctvWebLastError)) {
+                    mCctvWebLastError = state.lastError;
+                    Toast.makeText(App.getInstance(), state.lastError, Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        final GestureDetector webGestureDetector = new GestureDetector(this,
+                new GestureDetector.SimpleOnGestureListener() {
+                    @Override
+                    public boolean onDown(@NonNull MotionEvent e) {
+                        return true;
+                    }
+
+                    @Override
+                    public boolean onSingleTapConfirmed(@NonNull MotionEvent e) {
+                        toggleCctvWebControls();
+                        return true;
+                    }
+                });
+        mCctvWebView.setOnTouchListener((view, event) -> {
+            webGestureDetector.onTouchEvent(event);
+            return true;
+        });
+        if (mCctvWebPlayPause != null) {
+            mCctvWebPlayPause.setOnClickListener(view -> toggleCctvWebPlayPause());
+        }
+        if (mCctvWebFullscreen != null) {
+            mCctvWebFullscreen.setOnClickListener(view -> toggleCctvWebFullscreen());
+        }
+    }
+
+    private void startCctvWebPlayback(LiveChannelItem channel) {
+        if (mCctvWebPlayer == null || channel == null) {
+            return;
+        }
+        if (mVideoView != null) {
+            mVideoView.release();
+            mVideoView.setVisibility(View.GONE);
+        }
+        mHandler.removeCallbacks(mConnectTimeoutChangeSourceRun);
+        currentLiveChangeSourceTimes = 0;
+        mCctvWebLastError = "";
+        mCctvWebPaused = false;
+        if (mCctvWebPlayPause != null) {
+            mCctvWebPlayPause.setImageResource(R.drawable.ic_pause);
+        }
+        if (mCctvWebContainer != null) {
+            mCctvWebContainer.setVisibility(View.VISIBLE);
+        }
+        hideCctvWebControls();
+        mCctvWebPlayer.play(channel.getUrl());
+    }
+
+    private void stopCctvWebPlayback() {
+        exitCctvWebFullscreen();
+        hideCctvWebControls();
+        mCctvWebPaused = false;
+        if (mCctvWebContainer != null) {
+            mCctvWebContainer.setVisibility(View.GONE);
+        }
+        if (mCctvWebPlayer != null) {
+            mCctvWebPlayer.stop();
+        }
+    }
+
+    private final Runnable mHideCctvWebControlsRun = new Runnable() {
+        @Override
+        public void run() {
+            hideCctvWebControls();
+        }
+    };
+
+    private void showCctvWebControls() {
+        if (mCctvWebControls == null) {
+            return;
+        }
+        mCctvWebControls.setVisibility(View.VISIBLE);
+        mHandler.removeCallbacks(mHideCctvWebControlsRun);
+        mHandler.postDelayed(mHideCctvWebControlsRun, 4000);
+    }
+
+    private void hideCctvWebControls() {
+        mHandler.removeCallbacks(mHideCctvWebControlsRun);
+        if (mCctvWebControls != null) {
+            mCctvWebControls.setVisibility(View.GONE);
+        }
+    }
+
+    private void toggleCctvWebControls() {
+        if (mCctvWebPlayer == null || !mCctvWebPlayer.isActive()) {
+            return;
+        }
+        if (mCctvWebControls != null && mCctvWebControls.getVisibility() == View.VISIBLE) {
+            hideCctvWebControls();
+        } else {
+            showCctvWebControls();
+        }
+    }
+
+    private void toggleCctvWebPlayPause() {
+        if (mCctvWebPlayer == null || !mCctvWebPlayer.isActive()) {
+            return;
+        }
+        mCctvWebPaused = !mCctvWebPaused;
+        if (mCctvWebPaused) {
+            mCctvWebPlayer.pausePlayback();
+        } else {
+            mCctvWebPlayer.resumePlayback();
+        }
+        if (mCctvWebPlayPause != null) {
+            mCctvWebPlayPause.setImageResource(mCctvWebPaused ? R.drawable.ic_play : R.drawable.ic_pause);
+        }
+        showCctvWebControls();
+    }
+
+    private void toggleCctvWebFullscreen() {
+        if (mCctvWebIsFullscreen) {
+            exitCctvWebFullscreen();
+        } else {
+            enterCctvWebFullscreen();
+        }
+    }
+
+    private void enterCctvWebFullscreen() {
+        if (mCctvWebIsFullscreen || mCctvWebContainer == null) {
+            return;
+        }
+        if (!(mCctvWebContainer.getParent() instanceof ViewGroup)) {
+            return;
+        }
+        mCctvWebOriginalParent = (ViewGroup) mCctvWebContainer.getParent();
+        mCctvWebOriginalIndex = mCctvWebOriginalParent.indexOfChild(mCctvWebContainer);
+        mCctvWebOriginalLayoutParams = mCctvWebContainer.getLayoutParams();
+        mCctvWebOriginalParent.removeView(mCctvWebContainer);
+
+        ViewGroup decorView = (ViewGroup) getWindow().getDecorView();
+        FrameLayout.LayoutParams fullscreenParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        decorView.addView(mCctvWebContainer, fullscreenParams);
+
+        mCctvWebIsFullscreen = true;
+        if (mCctvWebFullscreen != null) {
+            mCctvWebFullscreen.setSelected(true);
+        }
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        applyCctvWebFullscreenBars(true);
+        showCctvWebControls();
+    }
+
+    private void exitCctvWebFullscreen() {
+        if (!mCctvWebIsFullscreen || mCctvWebContainer == null) {
+            return;
+        }
+        ViewGroup decorView = (ViewGroup) getWindow().getDecorView();
+        if (mCctvWebContainer.getParent() == decorView) {
+            decorView.removeView(mCctvWebContainer);
+        }
+        if (mCctvWebOriginalParent != null) {
+            if (mCctvWebContainer.getParent() != null) {
+                ((ViewGroup) mCctvWebContainer.getParent()).removeView(mCctvWebContainer);
+            }
+            if (mCctvWebOriginalIndex >= 0 && mCctvWebOriginalIndex <= mCctvWebOriginalParent.getChildCount()) {
+                if (mCctvWebOriginalLayoutParams != null) {
+                    mCctvWebOriginalParent.addView(mCctvWebContainer, mCctvWebOriginalIndex, mCctvWebOriginalLayoutParams);
+                } else {
+                    mCctvWebOriginalParent.addView(mCctvWebContainer, mCctvWebOriginalIndex);
+                }
+            } else if (mCctvWebOriginalLayoutParams != null) {
+                mCctvWebOriginalParent.addView(mCctvWebContainer, mCctvWebOriginalLayoutParams);
+            } else {
+                mCctvWebOriginalParent.addView(mCctvWebContainer);
+            }
+        }
+        mCctvWebIsFullscreen = false;
+        if (mCctvWebFullscreen != null) {
+            mCctvWebFullscreen.setSelected(false);
+        }
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        applyCctvWebFullscreenBars(false);
+        hideCctvWebControls();
+    }
+
+    private void applyCctvWebFullscreenBars(boolean fullscreen) {
+        View decorView = getWindow().getDecorView();
+        int uiOptions = decorView.getSystemUiVisibility();
+        if (fullscreen) {
+            uiOptions |= View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN;
+            decorView.setSystemUiVisibility(uiOptions);
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        } else {
+            uiOptions &= ~(View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN);
+            decorView.setSystemUiVisibility(uiOptions);
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        }
     }
 
     @NonNull
@@ -730,9 +992,17 @@ public class LiveActivity extends BaseActivity {
                 playChannel(currentChannelGroupIndex, currentLiveChannelIndex, true);
                 break;
             case 1://画面比例
+                if (currentLiveChannelItem.isWebPlayback()) {
+                    Toast.makeText(App.getInstance(), "网页播放暂不支持该设置", Toast.LENGTH_SHORT).show();
+                    break;
+                }
                 livePlayerManager.changeLivePlayerScale(mVideoView, position, currentLiveChannelItem.getChannelName());
                 break;
             case 2://播放解码
+                if (currentLiveChannelItem.isWebPlayback()) {
+                    Toast.makeText(App.getInstance(), "网页播放暂不支持该设置", Toast.LENGTH_SHORT).show();
+                    break;
+                }
                 mVideoView.release();
                 livePlayerManager.changeLivePlayerType(mVideoView, position, currentLiveChannelItem.getChannelName());
                 mVideoView.setUrl(currentLiveChannelItem.getUrl(), ApiConfig.get().getLiveHeader());
@@ -770,20 +1040,22 @@ public class LiveActivity extends BaseActivity {
 
     private void initLiveChannelList() {
         List<LiveChannelGroup> list = ApiConfig.get().getChannelGroupList();
-        if (list.isEmpty()) {
-            Toast.makeText(App.getInstance(), "频道列表为空", Toast.LENGTH_SHORT).show();
-            finish();
-            return;
-        }
-
         if (list.size() == 1 && list.get(0).getGroupName().startsWith("http://127.0.0.1")) {
             loadProxyLives(list.get(0).getGroupName());
         } else {
             liveChannelGroupList.clear();
-            liveChannelGroupList.addAll(list);
+            // 内置「央视网」分组始终置顶，即使配置源为空或加载失败也仍可观看。
+            liveChannelGroupList.addAll(CctvLiveSource.prependTo(list));
             showSuccess();
             initLiveState();
         }
+    }
+
+    private void showBuiltInCctvChannelsOnly() {
+        liveChannelGroupList.clear();
+        liveChannelGroupList.addAll(CctvLiveSource.prependTo(new ArrayList<>()));
+        showSuccess();
+        initLiveState();
     }
 
     public void loadProxyLives(String url) {
@@ -791,8 +1063,8 @@ public class LiveActivity extends BaseActivity {
             Uri parsedUrl = Uri.parse(url);
             url = new String(Base64.decode(parsedUrl.getQueryParameter("ext"), Base64.DEFAULT | Base64.URL_SAFE | Base64.NO_WRAP), "UTF-8");
         } catch (Throwable th) {
-            Toast.makeText(App.getInstance(), "频道列表为空", Toast.LENGTH_SHORT).show();
-            finish();
+            Toast.makeText(App.getInstance(), "频道列表解析失败", Toast.LENGTH_SHORT).show();
+            showBuiltInCctvChannelsOnly();
             return;
         }
         showLoading();
@@ -812,19 +1084,27 @@ public class LiveActivity extends BaseActivity {
 
                 ApiConfig.get().loadLives(livesArray);
                 List<LiveChannelGroup> list = ApiConfig.get().getChannelGroupList();
-                if (list.isEmpty()) {
-                    Toast.makeText(App.getInstance(), "频道列表为空", Toast.LENGTH_SHORT).show();
-                    finish();
-                    return;
-                }
                 liveChannelGroupList.clear();
-                liveChannelGroupList.addAll(list);
+                liveChannelGroupList.addAll(CctvLiveSource.prependTo(list));
 
                 mHandler.post(new Runnable() {
                     @Override
                     public void run() {
                         LiveActivity.this.showSuccess();
                         initLiveState();
+                    }
+                });
+            }
+
+            @Override
+            public void onError(Response<String> response) {
+                super.onError(response);
+                Toast.makeText(App.getInstance(), "直播源加载失败", Toast.LENGTH_LONG).show();
+                // 外部直播源加载失败时仍保留内置央视网分组，避免直接退出直播。
+                mHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        showBuiltInCctvChannelsOnly();
                     }
                 });
             }
@@ -1107,6 +1387,10 @@ public class LiveActivity extends BaseActivity {
 
     public void showCastDialog() {
         if (currentLiveChannelItem != null) {
+            if (currentLiveChannelItem.isWebPlayback()) {
+                Toast.makeText(App.getInstance(), "网页播放暂不支持投屏", Toast.LENGTH_SHORT).show();
+                return;
+            }
             new XPopup.Builder(this)
                     .maxWidth(ConvertUtils.dp2px(360))
                     .asCustom(new CastListDialog(this, new CastVideo(currentLiveChannelItem.getChannelName(), currentLiveChannelItem.getUrl())))
@@ -1138,6 +1422,10 @@ public class LiveActivity extends BaseActivity {
      * @param position
      */
     public void changeScale(int position) {
+        if (currentLiveChannelItem != null && currentLiveChannelItem.isWebPlayback()) {
+            Toast.makeText(App.getInstance(), "网页播放暂不支持该设置", Toast.LENGTH_SHORT).show();
+            return;
+        }
         livePlayerManager.changeLivePlayerScale(mVideoView, position, currentLiveChannelItem.getChannelName());
     }
 
@@ -1147,6 +1435,10 @@ public class LiveActivity extends BaseActivity {
      * @param position
      */
     public void changePlayer(int position) {
+        if (currentLiveChannelItem != null && currentLiveChannelItem.isWebPlayback()) {
+            Toast.makeText(App.getInstance(), "网页播放暂不支持该设置", Toast.LENGTH_SHORT).show();
+            return;
+        }
         mVideoView.release();
         livePlayerManager.changeLivePlayerType(mVideoView, position, currentLiveChannelItem.getChannelName());
         mVideoView.setUrl(currentLiveChannelItem.getUrl(), ApiConfig.get().getLiveHeader());

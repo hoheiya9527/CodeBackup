@@ -24,6 +24,19 @@ public class LiveChannelItem {
     public int sourceIndex = 0;
     public int sourceNum = 0;
     public boolean include_back = false;
+    /**
+     * 该频道为官方网页播放频道（如央视网），频道地址是直播页地址而不是直连媒体流，
+     * 需要交给内嵌 WebView 播放，不能送进 Exo/IJK。
+     */
+    private boolean webPlayback = false;
+
+    public boolean isWebPlayback() {
+        return webPlayback;
+    }
+
+    public void setWebPlayback(boolean webPlayback) {
+        this.webPlayback = webPlayback;
+    }
 
     public void setinclude_back(boolean include_back) {
         this.include_back = include_back;
